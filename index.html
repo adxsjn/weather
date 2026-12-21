@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IRL overlay</title>
+<style>
+  body { margin:0; padding:8px; background:transparent; font-family:sans-serif;
+         font-size:24px; font-weight:bold; color:#66ff66;
+         text-shadow:0 0 4px #000, 1px 1px 2px #000; line-height:1.4; }
+</style>
+</head>
+<body>
+<div id="time"></div>
+<div id="place">📍 Waiting for GPS…</div>
+<div id="temp">🌡️ --°C</div>
+<div id="speed">🚀 -- km/h</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastLookup = 0;
+
+setInterval(() => {
+  $('time').textContent = new Date().toLocaleString('en-US',
+    { month:'short', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
+}, 1000);
+
+async function updatePlaceAndWeather(lat, lon) {
+  try {
+    const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`);
+    const p = await r.json();
+    $('place').textContent = '📍 ' + [p.city || p.locality, p.principalSubdivision].filter(Boolean).join(', ');
+  } catch (e) { console.log(e); }
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m`);
+    const w = await r.json();
+    $('temp').textContent = '🌡️ ' + Math.round(w.current.temperature_2m) + '°C';
+  } catch (e) { console.log(e); }
+}
+
+navigator.geolocation.watchPosition(pos => {
+  const { latitude, longitude, speed } = pos.coords;
+  // GPS speed is in metres per second; it is null when the phone can't measure it
+  $('speed').textContent = '🚀 ' + (speed == null ? '--' : Math.round(speed * 3.6)) + ' km/h';
+  // Refresh place and temperature at most once a minute
+  if (Date.now() - lastLookup > 60000) {
+    lastLookup = Date.now();
+    updatePlaceAndWeather(latitude, longitude);
+  }
+}, err => {
+  $('place').textContent = '📍 GPS error: ' + err.message;
+}, { enableHighAccuracy:true, maximumAge:0, timeout:20000 });
+</script>
+</body>
+</html>
