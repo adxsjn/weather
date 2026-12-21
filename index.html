@@ -4,21 +4,66 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IRL overlay</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600&display=swap">
 <style>
-  body { margin:0; padding:8px; background:transparent; font-family:sans-serif;
-         font-size:24px; font-weight:bold; color:#66ff66;
+  body { margin:0; padding:8px; background:transparent; font-family:Inter,sans-serif; font-variant-numeric:tabular-nums;
+         font-size:24px; font-weight:600; color:#66ff66;
          text-shadow:0 0 4px #000, 1px 1px 2px #000; line-height:1.4; }
+  .i { width:1em; height:1em; vertical-align:-0.15em; margin-right:8px; fill:none; stroke:#fff; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; filter:drop-shadow(1px 1px 2px #000); }
+  .line { display:none; }
+  .line.on { display:block; animation:show 4s ease both; }
+  @keyframes show {
+    0% { opacity:0; transform:translateY(12px); }
+    12%, 88% { opacity:1; transform:none; }
+    100% { opacity:0; transform:translateY(-12px); }
+  }
 </style>
 </head>
 <body>
-<div id="time"></div>
-<div id="place">📍 Waiting for GPS…</div>
-<div id="temp">🌡️ --°C</div>
-<div id="speed">🚀 -- km/h</div>
+<div class="line on" id="time"></div>
+<div class="line"><svg class="i" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg><span id="place">Waiting for GPS…</span></div>
+<div class="line"><svg class="i" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z" /></svg><span id="temp">--°C</span> <span id="sky"></span></div>
+<div class="line"><svg class="i" viewBox="0 0 24 24"><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></svg><span id="speed">-- km/h</span></div>
+<div class="line"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3" /><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" /><circle cx="18" cy="5" r="3" /></svg><span id="dist">0.00 km</span></div>
+
+<div class="line"><svg class="i" viewBox="0 0 24 24"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2" /><path d="M9.6 4.6A2 2 0 1 1 11 8H2" /><path d="M12.6 19.4A2 2 0 1 0 14 16H2" /></svg><span id="aqi">US AQI --</span></div>
 
 <script>
 const $ = id => document.getElementById(id);
 let lastLookup = 0;
+
+// Show one line at a time, changing every 4 seconds
+const lines = document.querySelectorAll('.line');
+let current = 0;
+setInterval(() => {
+  lines[current].classList.remove('on');
+  current = (current + 1) % lines.length;
+  lines[current].classList.add('on');
+}, 4000);
+let last = null, metres = 0;
+
+// Weather codes used by Open-Meteo
+function sky(c) {
+  if (c === 0) return 'Clear';
+  if (c <= 2) return 'Partly cloudy';
+  if (c === 3) return 'Cloudy';
+  if (c <= 48) return 'Fog';
+  if (c <= 57) return 'Drizzle';
+  if (c <= 67) return 'Rain';
+  if (c <= 77) return 'Snow';
+  if (c <= 82) return 'Showers';
+  if (c <= 86) return 'Snow showers';
+  return 'Thunderstorm';
+}
+
+// Distance between two GPS points in metres
+function between(a, b) {
+  const rad = x => x * Math.PI / 180;
+  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 +
+    Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) *
+    Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
 
 setInterval(() => {
   $('time').textContent = new Date().toLocaleString('en-US',
@@ -26,29 +71,44 @@ setInterval(() => {
 }, 1000);
 
 async function updatePlaceAndWeather(lat, lon) {
+  fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi`)
+    .then(r => r.json())
+    .then(a => { $('aqi').textContent = 'US AQI ' + Math.round(a.current.us_aqi); })
+    .catch(e => console.log(e));
   try {
     const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`);
     const p = await r.json();
-    $('place').textContent = '📍 ' + [p.city || p.locality, p.principalSubdivision].filter(Boolean).join(', ');
+    $('place').textContent = [p.city || p.locality, p.principalSubdivision].filter(Boolean).join(', ');
   } catch (e) { console.log(e); }
   try {
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m`);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code`);
     const w = await r.json();
-    $('temp').textContent = '🌡️ ' + Math.round(w.current.temperature_2m) + '°C';
+    $('temp').textContent = Math.round(w.current.temperature_2m) + '°C';
+    $('sky').textContent = sky(w.current.weather_code);
   } catch (e) { console.log(e); }
 }
 
 navigator.geolocation.watchPosition(pos => {
   const { latitude, longitude, speed } = pos.coords;
   // GPS speed is in metres per second; it is null when the phone can't measure it
-  $('speed').textContent = '🚀 ' + (speed == null ? '--' : Math.round(speed * 3.6)) + ' km/h';
+  $('speed').textContent = (speed == null ? '--' : Math.round(speed * 3.6)) + ' km/h';
+  // Count distance only from accurate fixes, ignoring small GPS jitter
+  if (pos.coords.accuracy <= 30) {
+    if (!last) last = pos.coords;
+    const d = between(last, pos.coords);
+    if (d >= 10) {
+      metres += d;
+      last = pos.coords;
+      $('dist').textContent = (metres / 1000).toFixed(2) + ' km';
+    }
+  }
   // Refresh place and temperature at most once a minute
   if (Date.now() - lastLookup > 60000) {
     lastLookup = Date.now();
     updatePlaceAndWeather(latitude, longitude);
   }
 }, err => {
-  $('place').textContent = '📍 GPS error: ' + err.message;
+  $('place').textContent = 'GPS error: ' + err.message;
 }, { enableHighAccuracy:true, maximumAge:0, timeout:20000 });
 </script>
 </body>
